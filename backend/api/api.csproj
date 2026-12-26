@@ -7,17 +7,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <!--
-    AP-242：减小发布包体积、提升发布速度。
-    - 自包含单文件 + 单文件压缩：把运行时与依赖 DLL 打进一个可执行文件并压缩，发布产物由 384 个文件/128MB 降到约 98 个文件/59MB，tar.gz 由约 54MB 降到约 52MB，
-      同时上传与远端解包的文件数大幅减少；
-    - 去掉调试符号（.pdb）与多余的语言资源卫星程序集（仅保留英文，业务文案均为中文硬编码在代码/前端里，不依赖框架本地化资源）。
+    AP-242 / AP-249 P1：发布形态的权衡（AP-249 增量发布落地后修订）。
+    - AP-242 曾改为「自包含单文件 + 压缩」以求小体积；但单文件把整个 .NET 运行时、依赖与应用打进一个 agent-pilot（约 58 MB），
+      后端任意一行 C# 改动都会让这个 58 MB 文件整体变化，超过增量阈值（32 MiB）只能整包上传约 49.6 MB，AP-249 P0 的
+      「按文件 sha256 差集只传变化文件」对后端改动完全失效（AP-254 发布即因此整包）。
+    - AP-249 P1：改为「自包含多文件」（PublishSingleFile=false）。运行时 DLL/SO 在相邻发布间逐字节不变（硬链接复用、0 字节传输），
+      后端改动只上传变化的 agent-pilot.dll 等（约 1–2 MB），前端改动仍只传变化的哈希资源；全量首包 gzip 约 55 MB，与单文件持平。
+    - 仍保留去掉调试符号（.pdb）与仅保留英文语言资源两项目标。
   -->
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <DebugType>none</DebugType>
     <DebugSymbols>false</DebugSymbols>
-    <PublishSingleFile>true</PublishSingleFile>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
