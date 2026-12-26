@@ -37,6 +37,9 @@ $workDir = Join-Path $env:TEMP "agent-pilot-deploy-$releaseId"
 $baseManifest = Join-Path $workDir "base-release-manifest.json"
 $diffJson = Join-Path $workDir "diff.json"
 $changedList = Join-Path $workDir "changed-files.txt"
+# AP-254：保存远端安装输出，用于解析实测的网站不可用时间（Unavailable duration: N ms）。
+$installLog = Join-Path $workDir "install.log"
+$installOutput = @()
 
 function Invoke-CheckedCommand {
     param([string]$Name, [string[]]$Arguments)
@@ -118,7 +121,8 @@ function Invoke-RemoteInstall {
 
     $remoteCommand = "bash /tmp/install-server.sh $remoteArchive $releaseId $HttpPort $Mode"
     if ($Base) { $remoteCommand = "$remoteCommand $Base" }
-    & ssh -p $SshPort -o StrictHostKeyChecking=yes $remoteTarget $remoteCommand | Out-Host
+    & ssh -p $SshPort -o StrictHostKeyChecking=yes $remoteTarget $remoteCommand 2>&1 | Tee-Object -FilePath $installLog | ForEach-Object { "$_" } | Out-Host
+    $script:installOutput = if (Test-Path $installLog) { Get-Content -LiteralPath $installLog } else { @() }
     return $LASTEXITCODE
 }
 
@@ -223,6 +227,13 @@ try {
     Write-Host ""
     Write-Host "Pruning old local releases (keep latest $KeepReleases)..."
     Prune-OldReleases -ArtifactsDir (Join-Path $repoRoot "artifacts") -CurrentDir $publishDir -Keep $KeepReleases
+
+    # AP-254：从安装输出解析实测的网站不可用时间（毫秒）；登记 Release 日志时作为 unavailableMs 上报。
+    $unavailableMs = $null
+    foreach ($line in $script:installOutput) {
+        if ("$line" -match 'Unavailable duration: (\d+) ms') { $unavailableMs = $Matches[1] }
+    }
+    if ($unavailableMs) { Write-Host "UNAVAILABLE_MS=$unavailableMs" } else { Write-Host "UNAVAILABLE_MS=unknown" }
 
     Write-Host "Deployment complete ($mode): http://${Server}:$HttpPort"
     Write-Host "Demo accounts (password Passw0rd!): admin@agentpilot.local / maya@agentpilot.local / leo@agentpilot.local"

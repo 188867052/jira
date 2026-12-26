@@ -7,6 +7,8 @@ CREATE TABLE [dbo].[ReleaseLogs] (
     [PackageSizeBytes] BIGINT NOT NULL DEFAULT (0),
     [StartedAtUtc] DATETIME2(7) NOT NULL,
     [FinishedAtUtc] DATETIME2(7) NOT NULL,
+    -- AP-254：网站不可用时间（毫秒，发布重启服务到健康检查通过的实测停机时长；历史记录为 NULL）。
+    [UnavailableMs] BIGINT NULL,
     [ReportedByUserId] INT NULL,
     [CreatedAtUtc] DATETIME2(7) NOT NULL
 );

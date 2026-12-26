@@ -47,6 +47,8 @@ WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agent-pilot-deploy-${RELEASE_ID}-XXXXXX")
 BASE_MANIFEST="$WORK_DIR/base-release-manifest.json"
 DIFF_JSON="$WORK_DIR/diff.json"
 CHANGED_LIST="$WORK_DIR/changed-files.txt"
+# AP-254：保存远端安装输出，用于解析实测的网站不可用时间（Unavailable duration: N ms）。
+INSTALL_LOG="$WORK_DIR/install.log"
 
 cleanup() {
   if [ -n "$ASKPASS" ] && [ -f "$ASKPASS" ]; then rm -f "$ASKPASS" || true; fi
@@ -99,8 +101,8 @@ run_remote_install() {
   if [ -n "$base_id" ]; then args="$mode $base_id"; fi
   set +e
   ssh -p "$SSH_PORT" "${SSH_OPTS[@]}" "$TARGET" \
-    "bash /tmp/install-server.sh /tmp/$(basename "$ARCHIVE") $RELEASE_ID $HTTP_PORT $args"
-  rc=$?
+    "bash /tmp/install-server.sh /tmp/$(basename "$ARCHIVE") $RELEASE_ID $HTTP_PORT $args" 2>&1 | tee "$INSTALL_LOG"
+  rc=${PIPESTATUS[0]}
   set -e
   return "$rc"
 }
@@ -200,5 +202,13 @@ curl --fail --silent "http://$SERVER:$HTTP_PORT/api/health" && echo
 
 echo "==> Prune old local releases (keep latest $KEEP_RELEASES)"
 prune_old_releases
+
+# AP-254：从安装输出解析实测的网站不可用时间（毫秒）；登记 Release 日志时作为 unavailableMs 上报。
+UNAVAILABLE_MS="$(sed -n 's/^Unavailable duration: \([0-9][0-9]*\) ms$/\1/p' "$INSTALL_LOG" | tail -n 1 || true)"
+if [ -n "$UNAVAILABLE_MS" ]; then
+  echo "UNAVAILABLE_MS=$UNAVAILABLE_MS"
+else
+  echo "UNAVAILABLE_MS=unknown"
+fi
 
 echo "Deployment complete ($MODE): http://$SERVER:$HTTP_PORT"

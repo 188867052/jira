@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import ReleaseLogSettings, { formatPackageSize, formatReleaseDuration } from "./release-log-settings";
+import ReleaseLogSettings, { formatPackageSize, formatReleaseDuration, formatUnavailableDuration } from "./release-log-settings";
 
 const payload = {
   items: [
@@ -11,7 +11,8 @@ const payload = {
       packageSizeBytes: 56436129,
       startedAtUtc: "2026-12-26T02:59:44Z",
       finishedAtUtc: "2026-12-26T03:03:00Z",
-      createdAtUtc: "2026-12-26T03:05:00Z"
+      createdAtUtc: "2026-12-26T03:05:00Z",
+      unavailableMs: 3200
     },
     {
       id: 1,
@@ -20,7 +21,8 @@ const payload = {
       packageSizeBytes: 12345678,
       startedAtUtc: "2026-12-26T01:00:00Z",
       finishedAtUtc: "2026-12-26T01:02:00Z",
-      createdAtUtc: "2026-12-26T01:03:00Z"
+      createdAtUtc: "2026-12-26T01:03:00Z",
+      unavailableMs: null
     }
   ],
   total: 2,
@@ -95,6 +97,27 @@ describe("ReleaseLogSettings", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     const url = String(vi.mocked(fetch).mock.calls[1][0]);
     expect(url).toContain("sortBy=duration");
+    expect(url).toContain("sortDir=desc");
+  });
+
+  it("AP-254: 网站不可用时间列展示实测停机时长（历史记录显示 —）并支持排序", async () => {
+    render(<ReleaseLogSettings />);
+    const section = await screen.findByRole("region", { name: "Release 日志列表" });
+    expect(within(section).getByRole("columnheader", { name: /网站不可用时间/ })).toBeInTheDocument();
+    expect(within(section).getByText("3 秒")).toBeInTheDocument();
+    expect(within(section).getAllByText("—").length).toBeGreaterThan(0);
+
+    expect(formatUnavailableDuration(3200)).toBe("3 秒");
+    expect(formatUnavailableDuration(850)).toBe("850 毫秒");
+    expect(formatUnavailableDuration(65000)).toBe("1 分 5 秒");
+    expect(formatUnavailableDuration(null)).toBe("—");
+    expect(formatUnavailableDuration(undefined)).toBe("—");
+    expect(formatUnavailableDuration(-1)).toBe("—");
+
+    fireEvent.click(screen.getByRole("button", { name: "按网站不可用时间排序" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    const url = String(vi.mocked(fetch).mock.calls[1][0]);
+    expect(url).toContain("sortBy=unavailable");
     expect(url).toContain("sortDir=desc");
   });
 });
