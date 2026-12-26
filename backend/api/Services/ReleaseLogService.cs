@@ -35,6 +35,10 @@ public sealed class ReleaseLogService(AppDbContext db)
             "duration" => ascending
                 ? query.OrderBy(item => EF.Functions.DateDiffMillisecond(item.StartedAtUtc, item.FinishedAtUtc))
                 : query.OrderByDescending(item => EF.Functions.DateDiffMillisecond(item.StartedAtUtc, item.FinishedAtUtc)),
+            // AP-254：网站不可用时间（发布重启到健康检查通过的实测停机时长），支持升/降序排序。
+            "unavailable" => ascending
+                ? query.OrderBy(item => item.UnavailableMs)
+                : query.OrderByDescending(item => item.UnavailableMs),
             "releaseid" => ascending ? query.OrderBy(item => item.ReleaseId) : query.OrderByDescending(item => item.ReleaseId),
             _ => ascending ? query.OrderBy(item => item.StartedAtUtc) : query.OrderByDescending(item => item.StartedAtUtc)
         };
@@ -52,7 +56,8 @@ public sealed class ReleaseLogService(AppDbContext db)
                 item.PackageSizeBytes,
                 item.StartedAtUtc,
                 item.FinishedAtUtc,
-                item.CreatedAtUtc))
+                item.CreatedAtUtc,
+                item.UnavailableMs))
             .ToListAsync(cancellationToken);
         var totalPages = Math.Max(1, (int)Math.Ceiling(total / (double)size));
         return new ReleaseLogPageDto(items, total, current, size, totalPages);
@@ -70,14 +75,22 @@ public sealed class ReleaseLogService(AppDbContext db)
             throw new DomainException("包大小不能为负数。", StatusCodes.Status400BadRequest);
         if (request.FinishedAtUtc < request.StartedAtUtc)
             throw new DomainException("结束时间不能早于开始时间。", StatusCodes.Status400BadRequest);
+        var startedAtUtc = request.StartedAtUtc.ToUniversalTime();
+        var finishedAtUtc = request.FinishedAtUtc.ToUniversalTime();
+        if (request.UnavailableMs is < 0)
+            throw new DomainException("网站不可用时间不能为负数。", StatusCodes.Status400BadRequest);
+        if (request.UnavailableMs is { } unavailableMs &&
+            unavailableMs > (long)(finishedAtUtc - startedAtUtc).TotalMilliseconds)
+            throw new DomainException("网站不可用时间不能超过发布耗时。", StatusCodes.Status400BadRequest);
 
         var entity = new ReleaseLog
         {
             ProjectName = projectName,
             ReleaseId = string.IsNullOrWhiteSpace(request.ReleaseId) ? null : request.ReleaseId.Trim(),
             PackageSizeBytes = request.PackageSizeBytes,
-            StartedAtUtc = request.StartedAtUtc.ToUniversalTime(),
-            FinishedAtUtc = request.FinishedAtUtc.ToUniversalTime(),
+            StartedAtUtc = startedAtUtc,
+            FinishedAtUtc = finishedAtUtc,
+            UnavailableMs = request.UnavailableMs,
             ReportedByUserId = userId,
             CreatedAtUtc = DateTime.UtcNow
         };
@@ -85,6 +98,6 @@ public sealed class ReleaseLogService(AppDbContext db)
         await db.SaveChangesAsync(cancellationToken);
         return new ReleaseLogDto(
             entity.Id, entity.ProjectName, entity.ReleaseId, entity.PackageSizeBytes,
-            entity.StartedAtUtc, entity.FinishedAtUtc, entity.CreatedAtUtc);
+            entity.StartedAtUtc, entity.FinishedAtUtc, entity.CreatedAtUtc, entity.UnavailableMs);
     }
 }

@@ -68,4 +68,44 @@ public sealed class ReleaseLogServiceTests
             new DateTime(2026, 12, 26, 3, 0, 0, DateTimeKind.Utc),
             new DateTime(2026, 12, 26, 2, 0, 0, DateTimeKind.Utc)), adminId, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task Add_UnavailableMs_OptionalSortedAndValidated()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        await using var context = database.CreateContext();
+        var adminId = await TestSeed.UserIdAsync(context, TestSeed.AdminEmail);
+        var service = new ReleaseLogService(context);
+        var day = new DateTime(2026, 12, 26, 0, 0, 0, DateTimeKind.Utc);
+
+        // AP-254：网站不可用时间（毫秒）可选写入，缺省为 NULL（历史记录）；查询可读回并按不可用时间排序。
+        var measured = await service.AddAsync(new CreateReleaseLogRequest(
+            "Agent Pilot", "20261226T120000Z", 1024,
+            day.AddMinutes(10), day.AddMinutes(12), 3200), adminId, CancellationToken.None);
+        await service.AddAsync(new CreateReleaseLogRequest(
+            "Agent Pilot", "20261226T113000Z", 1024,
+            day.AddMinutes(8), day.AddMinutes(9), 500), adminId, CancellationToken.None);
+        var unrecorded = await service.AddAsync(new CreateReleaseLogRequest(
+            "Agent Pilot", "20261226T110000Z", 1024,
+            day.AddMinutes(5), day.AddMinutes(6)), adminId, CancellationToken.None);
+
+        Assert.Equal(3200, measured.UnavailableMs);
+        Assert.Null(unrecorded.UnavailableMs);
+
+        var all = await service.QueryAsync(null, "startedAt", "desc", 1, 20, CancellationToken.None);
+        Assert.Equal(3, all.Total);
+        Assert.Equal(3200, all.Items[0].UnavailableMs);
+        Assert.Null(all.Items[2].UnavailableMs);
+
+        // SQL Server 升序时 NULL 排最前，只断言有实测值的记录顺序。
+        var desc = await service.QueryAsync(null, "unavailable", "desc", 1, 20, CancellationToken.None);
+        Assert.Equal(3200, desc.Items[0].UnavailableMs);
+        var asc = await service.QueryAsync(null, "unavailable", "asc", 1, 20, CancellationToken.None);
+        Assert.Equal(new long?[] { 500, 3200 }, asc.Items.Where(item => item.UnavailableMs != null).Select(item => item.UnavailableMs).ToArray());
+
+        await Assert.ThrowsAsync<DomainException>(() => service.AddAsync(new CreateReleaseLogRequest(
+            "Agent Pilot", null, 1, day.AddMinutes(1), day.AddMinutes(2), -1), adminId, CancellationToken.None));
+        await Assert.ThrowsAsync<DomainException>(() => service.AddAsync(new CreateReleaseLogRequest(
+            "Agent Pilot", null, 1, day.AddMinutes(1), day.AddMinutes(2), 61_000), adminId, CancellationToken.None));
+    }
 }

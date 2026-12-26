@@ -17,6 +17,9 @@ public sealed class ReleaseLog
 
     public DateTime FinishedAtUtc { get; set; }
 
+    /// <summary>AP-254：网站不可用时间（毫秒）——发布重启服务到健康检查通过的实测停机时长；历史记录为 NULL。</summary>
+    public long? UnavailableMs { get; set; }
+
     public int? ReportedByUserId { get; set; }
 
     public DateTime CreatedAtUtc { get; set; }

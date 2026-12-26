@@ -10,6 +10,8 @@ type ReleaseLogItem = {
   startedAtUtc: string;
   finishedAtUtc: string;
   createdAtUtc: string;
+  /** AP-254：网站不可用时间（毫秒）；AP-254 之前的历史发布没有实测数据，为 null。 */
+  unavailableMs?: number | null;
 };
 
 type ReleaseLogPage = {
@@ -20,25 +22,23 @@ type ReleaseLogPage = {
   totalPages: number;
 };
 
-/** AP-219：Release 日志表格列，均可点击表头排序。 */
+/** AP-219：Release 日志表格列，均可点击表头排序（AP-254 新增「网站不可用时间」列）。 */
 const COLUMNS: { key: string; label: string }[] = [
   { key: "project", label: "项目名称" },
   { key: "packageSize", label: "包大小" },
   { key: "duration", label: "耗时" },
+  { key: "unavailable", label: "网站不可用时间" },
   { key: "startedAt", label: "开始时间" },
   { key: "finishedAt", label: "结束时间" }
 ];
 
 function defaultSortDir(key: string): "asc" | "desc" {
-  return key === "startedAt" || key === "finishedAt" || key === "packageSize" || key === "duration" ? "desc" : "asc";
+  return key === "startedAt" || key === "finishedAt" || key === "packageSize" || key === "duration" || key === "unavailable" ? "desc" : "asc";
 }
 
-/** AP-219 返工：按开始/结束时间计算发布耗时并格式化为易读文本（如「3 分 16 秒」）。 */
-export function formatReleaseDuration(startedAtUtc: string, finishedAtUtc: string): string {
-  const started = Date.parse(startedAtUtc);
-  const finished = Date.parse(finishedAtUtc);
-  if (!Number.isFinite(started) || !Number.isFinite(finished) || finished < started) return "—";
-  const totalMs = finished - started;
+/** AP-254：毫秒时长格式化为易读文本（如「3 秒」「1 分 5 秒」「850 毫秒」），耗时列与网站不可用时间列共用。 */
+export function formatDurationMs(totalMs: number): string {
+  if (!Number.isFinite(totalMs) || totalMs < 0) return "—";
   if (totalMs < 1000) return `${totalMs} 毫秒`;
   const totalSeconds = Math.round(totalMs / 1000);
   const hours = Math.floor(totalSeconds / 3600);
@@ -47,6 +47,20 @@ export function formatReleaseDuration(startedAtUtc: string, finishedAtUtc: strin
   if (hours > 0) return minutes > 0 ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
   if (minutes > 0) return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`;
   return `${seconds} 秒`;
+}
+
+/** AP-219 返工：按开始/结束时间计算发布耗时并格式化为易读文本（如「3 分 16 秒」）。 */
+export function formatReleaseDuration(startedAtUtc: string, finishedAtUtc: string): string {
+  const started = Date.parse(startedAtUtc);
+  const finished = Date.parse(finishedAtUtc);
+  if (!Number.isFinite(started) || !Number.isFinite(finished) || finished < started) return "—";
+  return formatDurationMs(finished - started);
+}
+
+/** AP-254：网站不可用时间格式化；历史发布未记录（null）时显示破折号。 */
+export function formatUnavailableDuration(unavailableMs: number | null | undefined): string {
+  if (unavailableMs === null || unavailableMs === undefined) return "—";
+  return formatDurationMs(unavailableMs);
 }
 
 /** AP-219：字节数格式化为易读的包大小（B / KB / MB / GB）。 */
@@ -124,7 +138,7 @@ export default function ReleaseLogSettings() {
       <div className="api-performance-heading">
         <div>
           <h2>Release 日志</h2>
-          <p className="muted">记录各项目发布包的包大小与发布起止时间，可按项目名称或 Release 编号搜索，并点击表头排序。</p>
+          <p className="muted">记录各项目发布包的包大小、发布耗时与网站不可用时间（发布重启到健康检查通过的实测停机时长），可按项目名称或 Release 编号搜索，并点击表头排序。</p>
         </div>
         <div className="api-log-actions">
           <button type="button" className="button ghost small" disabled={loading} onClick={() => setReloadTick((tick) => tick + 1)}>刷新日志</button>
@@ -182,6 +196,14 @@ export default function ReleaseLogSettings() {
                     </td>
                     <td title={`${item.packageSizeBytes} 字节`}>{formatPackageSize(item.packageSizeBytes)}</td>
                     <td title={`${item.startedAtUtc} → ${item.finishedAtUtc}`} className="release-log-duration">{formatReleaseDuration(item.startedAtUtc, item.finishedAtUtc)}</td>
+                    <td
+                      title={item.unavailableMs === null || item.unavailableMs === undefined
+                        ? "未记录（AP-254 之前的历史发布没有实测停机时长）"
+                        : `发布重启服务至健康检查通过期间网站不可用，共 ${item.unavailableMs} 毫秒`}
+                      className="release-log-unavailable"
+                    >
+                      {formatUnavailableDuration(item.unavailableMs)}
+                    </td>
                     <td title={item.startedAtUtc}>{formatDateTime(item.startedAtUtc)}</td>
                     <td title={item.finishedAtUtc}>{formatDateTime(item.finishedAtUtc)}</td>
                   </tr>

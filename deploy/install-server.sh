@@ -189,15 +189,21 @@ fi
 
 systemctl daemon-reload
 systemctl enable agent-pilot.service
+# AP-254：实测「网站不可用时间」——从重启服务（旧进程停止对外服务）到 /api/health 重新通过为止，
+# 结果以「Unavailable duration: <毫秒> ms」输出，由 deploy.sh / deploy.ps1 汇总为 UNAVAILABLE_MS，
+# 登记 Release 日志时写入 unavailableMs 字段（/settings?tab=releases 的「网站不可用时间」列）。
+unavailable_started_ms="$(date +%s%3N)"
 systemctl restart agent-pilot.service
 
 ready=0
-for _ in $(seq 1 30); do
-    if curl --fail --silent "http://127.0.0.1:${http_port}/api/health" >/dev/null; then
+unavailable_ended_ms=0
+for _ in $(seq 1 150); do
+    if curl --fail --silent --max-time 1 "http://127.0.0.1:${http_port}/api/health" >/dev/null; then
         ready=1
+        unavailable_ended_ms="$(date +%s%3N)"
         break
     fi
-    sleep 1
+    sleep 0.2
 done
 
 if [[ "$ready" -ne 1 ]]; then
@@ -205,6 +211,10 @@ if [[ "$ready" -ne 1 ]]; then
     journalctl -u agent-pilot.service -n 60 --no-pager || true
     exit 1
 fi
+
+unavailable_ms=$((unavailable_ended_ms - unavailable_started_ms))
+if (( unavailable_ms < 0 )); then unavailable_ms=0; fi
+echo "Unavailable duration: ${unavailable_ms} ms"
 
 # 自动清理旧 release：保留最近 5 个（KEEP_RELEASES 可覆盖），当前运行版本永不删除。
 # 自包含发布每个版本约 110MB，避免历史版本把根分区撑满。
