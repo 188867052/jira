@@ -210,3 +210,28 @@ bash deploy/deploy.sh --full
 ```
 
 后续 P1（自包含多文件 / 框架依赖）与本方案叠加后，后端改动也可压到约 1–2 MB；P0 落地后清单格式与 `stage-release.sh` 无需改动即可直接受益。
+
+---
+
+## 8. P1 落地：发布形态改为「自包含多文件」
+
+**背景**：P0 上线后纯前端改动已能走文件级增量（约 0.6 MB），但发布产物仍是「自包含单文件」——整个 .NET 运行时、依赖与应用打进一个 `agent-pilot`（约 58.2 MB）。后端任意一行 C# 改动都会让这个单文件整体变化，变化量约 60 MB 超过 `DEPLOY_INCREMENTAL_MAX_BYTES`（32 MiB），`deploy.sh` 只能整包上传约 49.6 MB。AP-254（Release 日志新增「网站不可用时间」列）就是首个含后端改动的发布：Release 日志 `20261226T130949Z` 包大小 49.6 MB，管理员反馈「为什么又变成 49.6 MB 了」。
+
+**改动**（`backend/api/api.csproj` Release 配置）：
+
+- 去掉 `PublishSingleFile` / `EnableCompressionInSingleFile` / `IncludeNativeLibrariesForSelfExtract`，改为自包含多文件发布（`dotnet publish -c Release -r linux-x64 --self-contained true`）；
+- 保留 `DebugType=none`、`DebugSymbols=false`（不产出 .pdb）与 `SatelliteResourceLanguages=en`（仅英文卫星程序集）；
+- 发布脚本（`deploy/deploy.sh`、`deploy/deploy.ps1`、`deploy/stage-release.sh`、`deploy/install-server.sh`）与清单格式**无需任何改动**：清单/差集/硬链接复用/逐文件校验/原子软链切换/rc=42 回退全部按文件粒度工作。
+
+**实测（同版本源码）**：
+
+| 指标 | 自包含单文件（改前） | 自包含多文件（改后） |
+| --- | --- | --- |
+| 发布目录文件数 | 102 | 467 |
+| 解压后大小 | 60.8 MB | 129.1 MB |
+| 整包 tar.gz | 52,049,397 B（49.6 MB） | 55,501,413 B（53.0 MB） |
+| 后端小改（新增一个常量）变化的文件 | `agent-pilot` 58,224,488 B（整包 49.6 MB） | 仅 `agent-pilot.dll` 820,224 B |
+| 对应增量归档 | —（整包 49.6 MB） | 328,615 B（约 321 KB，约为整包的 0.6%） |
+| 前端改动 | 约 0.6 MB（不变） | 约 0.6 MB |
+
+**结论**：多文件形态下，运行时 DLL/SO 在相邻发布间逐字节不变（sha256 相同 → 硬链接复用、0 字节传输），后端改动只需传变化的 `agent-pilot.dll` 等应用文件（约 0.3 MB 量级），前端改动仍是约 0.6 MB；代价是发布目录由 102 个文件 / 60.8 MB 变为 467 个文件 / 129.1 MB、首次整包 55.5 MB（与单文件 52.0 MB 基本持平）。从单文件切换到多文件的那一次发布所有文件都会变化，仍是整包上传，此后所有类型改动均走增量。
